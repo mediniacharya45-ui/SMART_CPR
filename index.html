@@ -3,84 +3,243 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Smart CPR Glove</title>
+<title>Smart CPR Glove - Remote Monitoring</title>
 <style>
-  body { font-family: Arial, sans-serif; background:#0f172a; color:#fff; text-align:center; margin:0; padding:20px; }
-  h1 { font-size:24px; }
-  button { font-size:18px; padding:14px 24px; border:none; border-radius:10px; background:#2563eb; color:#fff; margin:10px 0 20px; }
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; max-width:420px; margin:auto; }
-  .card { background:#1e293b; border-radius:12px; padding:16px; }
-  .label { font-size:14px; color:#94a3b8; }
-  .value { font-size:40px; font-weight:bold; margin-top:6px; }
-  #status { grid-column: span 2; font-size:22px; font-weight:bold; }
-  .hint { color:#94a3b8; font-size:14px; margin-top:16px; }
+:root{--bg:#0b1220;--card:#16213a;--muted:#94a3b8;--good:#22c55e;--warn:#f59e0b;--bad:#ef4444;--blue:#3b82f6}
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;background:var(--bg);color:#fff;padding:16px}
+.wrap{max-width:520px;margin:auto}
+header{text-align:center;margin-bottom:10px}
+h1{font-size:24px;margin:8px 0 2px}
+.sub{color:var(--muted);font-size:13px}
+.tag{display:inline-block;font-size:11px;background:#1e3a8a;color:#bfdbfe;padding:5px 10px;border-radius:20px}
+.pill{display:inline-block;margin-top:10px;font-size:13px;padding:5px 12px;border-radius:20px;background:#334155}
+.row{display:flex;gap:8px;margin:10px 0}
+button{flex:1;font-size:15px;padding:12px;border:none;border-radius:10px;background:var(--blue);color:#fff}
+button.off{background:#334155}
+button.on{background:#15803d}
+button.stop{background:#b91c1c}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:var(--card);border-radius:12px;padding:12px;text-align:center}
+.label{font-size:12px;color:var(--muted)}
+.value{font-size:30px;font-weight:bold;margin-top:4px}
+#status{grid-column:span 2;font-size:20px;font-weight:bold;padding:16px}
+canvas{width:100%;height:150px;background:var(--card);border-radius:12px;display:block}
+h2{font-size:15px;margin:18px 0 8px;color:#cbd5e1}
+#summary{display:none;background:var(--card);border-radius:12px;padding:14px;font-size:14px;line-height:1.7}
+#log{font-size:12px;color:var(--muted);max-height:130px;overflow-y:auto;background:var(--card);border-radius:12px;padding:10px}
+.small{font-size:12px;color:var(--muted);text-align:center;margin-top:14px}
 </style>
 </head>
 <body>
+<div class="wrap">
+<header>
+  <span class="tag">Healthcare & Assistive Tech | HST-11 Remote Patient Monitoring</span>
   <h1>Smart CPR Glove</h1>
-  <button id="bleBtn">Connect to Glove</button>
-  <div class="grid">
-    <div class="card"><div class="label">Compressions</div><div class="value" id="count">0</div></div>
-    <div class="card"><div class="label">Rate (per min)</div><div class="value" id="rate">0</div></div>
-    <div class="card"><div class="label">Pressure (FSR)</div><div class="value" id="fsr">0</div></div>
-    <div class="card"><div class="label">Rate feedback</div><div class="value" id="rateMsg" style="font-size:22px">-</div></div>
-    <div class="card" id="status">Not connected</div>
-  </div>
-  <p class="hint">Target rate: 100-120 compressions per minute</p>
+  <div class="sub">Real-time CPR quality monitoring and reporting</div>
+  <span class="pill" id="conn">● Not connected</span>
+</header>
+
+<div class="row"><button id="bleBtn">Connect to Glove</button></div>
+<div class="row">
+  <button id="sessionBtn" class="off">Start Session</button>
+</div>
+<div class="row">
+  <button id="beepBtn" class="off">🔈 Beep guide: OFF</button>
+  <button id="voiceBtn" class="off">🗣 Voice: OFF</button>
+</div>
+
+<div class="grid">
+  <div class="card"><div class="label">Compressions</div><div class="value" id="count">0</div></div>
+  <div class="card"><div class="label">Rate (per min)</div><div class="value" id="rate">0</div></div>
+  <div class="card"><div class="label">Pressure (FSR)</div><div class="value" id="fsr">0</div></div>
+  <div class="card"><div class="label">Session time</div><div class="value" id="timer">00:00</div></div>
+  <div class="card"><div class="label">Rate feedback</div><div class="value" id="rateMsg" style="font-size:20px">-</div></div>
+  <div class="card"><div class="label">Quality score</div><div class="value" id="quality">-</div></div>
+  <div class="card" id="status">Waiting for glove</div>
+</div>
+
+<h2>Live pressure graph</h2>
+<canvas id="chart"></canvas>
+
+<h2>Session report</h2>
+<div id="summary"></div>
+<div class="row" id="reportBtns" style="display:none">
+  <button id="shareBtn">📤 Share report</button>
+  <button id="csvBtn" class="off">⬇ Download CSV</button>
+</div>
+
+<h2>Event log</h2>
+<div id="log">No events yet</div>
+
+<p class="small">Target: 100-120 compressions per minute, pressure in the green zone.</p>
+</div>
 
 <script>
 const SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 const CHAR    = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
-const btn = document.getElementById("bleBtn");
-const colors = {
-  "NO PRESSURE": "#475569",
-  "LIGHT PRESSURE": "#2563eb",
-  "TARGET DEMO RANGE": "#16a34a",
-  "HIGH PRESSURE": "#dc2626"
-};
+const $ = id => document.getElementById(id);
+const colors = {"NO PRESSURE":"#475569","LIGHT PRESSURE":"#2563eb","TARGET DEMO RANGE":"#16a34a","HIGH PRESSURE":"#dc2626"};
+const level  = {"NO PRESSURE":0,"LIGHT PRESSURE":1,"TARGET DEMO RANGE":2,"HIGH PRESSURE":3};
 
-btn.onclick = async () => {
+let running=false, startTime=0, startCount=0, lastCount=0, lastRate=0, lastStatus="";
+let samples=[], presses=[], graph=[], cycle=0, report="";
+let beepOn=false, beepTimer=null, audioCtx=null, voiceOn=false, lastSpoken=0;
+
+function log(msg){
+  const t = new Date().toLocaleTimeString();
+  if ($("log").textContent === "No events yet") $("log").innerHTML = "";
+  $("log").innerHTML = "<div>" + t + " - " + msg + "</div>" + $("log").innerHTML;
+}
+function fmt(ms){ const s=Math.floor(ms/1000); return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0"); }
+
+// ---------- Bluetooth ----------
+$("bleBtn").onclick = async () => {
   try {
-    const device = await navigator.bluetooth.requestDevice({
-      filters: [{ name: "ESP32-C3" }],
-      optionalServices: [SERVICE]
-    });
-    const server  = await device.gatt.connect();
-    const service = await server.getPrimaryService(SERVICE);
-    const ch      = await service.getCharacteristic(CHAR);
-
-    ch.addEventListener("characteristicvaluechanged", (e) => {
-      const text = new TextDecoder().decode(e.target.value);
-      const [count, rate, fsr, status] = text.split(",");
-      document.getElementById("count").textContent = count;
-      document.getElementById("rate").textContent = rate;
-      document.getElementById("fsr").textContent = fsr;
-
-      const st = document.getElementById("status");
-      st.textContent = status;
-      st.style.background = colors[status] || "#1e293b";
-
-      const r = parseInt(rate);
-      const rm = document.getElementById("rateMsg");
-      if (r === 0)       { rm.textContent = "-";        rm.style.color = "#fff"; }
-      else if (r < 100)  { rm.textContent = "Too slow"; rm.style.color = "#f59e0b"; }
-      else if (r > 120)  { rm.textContent = "Too fast"; rm.style.color = "#ef4444"; }
-      else               { rm.textContent = "Good";     rm.style.color = "#22c55e"; }
-    });
-
+    const device = await navigator.bluetooth.requestDevice({ filters:[{name:"ESP32-C3"}], optionalServices:[SERVICE] });
+    const server = await device.gatt.connect();
+    const ch = await (await server.getPrimaryService(SERVICE)).getCharacteristic(CHAR);
+    ch.addEventListener("characteristicvaluechanged", onData);
     await ch.startNotifications();
-    btn.textContent = "Connected ✓";
-    btn.style.background = "#16a34a";
+    $("conn").textContent = "● Connected"; $("conn").style.background = "#15803d";
+    $("bleBtn").textContent = "Connected ✓"; $("bleBtn").className = "on";
+    log("Glove connected");
     device.addEventListener("gattserverdisconnected", () => {
-      btn.textContent = "Reconnect";
-      btn.style.background = "#2563eb";
-      document.getElementById("status").textContent = "Disconnected";
+      $("conn").textContent = "● Disconnected"; $("conn").style.background = "#b91c1c";
+      $("bleBtn").textContent = "Reconnect"; $("bleBtn").className = "";
+      log("Glove disconnected");
+      if (running) stopSession();
     });
-  } catch (err) {
-    btn.textContent = "Connect failed - tap to retry";
-    console.log(err);
-  }
+  } catch (e) { $("bleBtn").textContent = "Connect failed - tap to retry"; console.log(e); }
 };
+
+function onData(e){
+  const [c,r,f,s] = new TextDecoder().decode(e.target.value).split(",");
+  const count=+c, rate=+r, fsr=+f, status=(s||"").trim();
+  lastCount=count; lastRate=rate;
+
+  $("count").textContent = running ? count-startCount : count;
+  $("rate").textContent = rate;
+  $("fsr").textContent = fsr;
+  $("status").textContent = status;
+  $("status").style.background = colors[status] || "#16213a";
+
+  const rm = $("rateMsg");
+  if (rate===0)      { rm.textContent="-";        rm.style.color="#fff"; }
+  else if (rate<100) { rm.textContent="Too slow"; rm.style.color="var(--warn)"; }
+  else if (rate>120) { rm.textContent="Too fast"; rm.style.color="var(--bad)"; }
+  else               { rm.textContent="Good";     rm.style.color="var(--good)"; }
+
+  graph.push(fsr); if (graph.length>150) graph.shift(); drawChart();
+
+  // one press = from leaving NO PRESSURE until back to NO PRESSURE
+  const lv = level[status] ?? 0;
+  if (lv>0) cycle = Math.max(cycle, lv);
+  else if (cycle>0) { if (running) presses.push(cycle); coach(cycle); cycle=0; updateQuality(); }
+
+  if (status!==lastStatus && status==="HIGH PRESSURE") log("Alert: pressure too high");
+  lastStatus = status;
+
+  if (running) samples.push({time:fmt(Date.now()-startTime), count:count-startCount, rate, fsr, status});
+}
+
+// ---------- Graph ----------
+function drawChart(){
+  const cv=$("chart"), dpr=window.devicePixelRatio||1, w=cv.clientWidth, h=cv.clientHeight;
+  if (cv.width!==w*dpr){ cv.width=w*dpr; cv.height=h*dpr; }
+  const x=cv.getContext("2d"); x.setTransform(dpr,0,0,dpr,0,0); x.clearRect(0,0,w,h);
+  const max=Math.max(1200, ...graph), y=v=>h-(v/max)*(h-10);
+  x.fillStyle="rgba(34,197,94,0.2)"; x.fillRect(0,y(950),w,y(700)-y(950));
+  x.fillStyle="#94a3b8"; x.font="11px Arial"; x.fillText("Target zone",6,y(950)+13);
+  x.strokeStyle="#60a5fa"; x.lineWidth=2; x.beginPath();
+  graph.forEach((v,i)=>{ const px=i*(w/149); i ? x.lineTo(px,y(v)) : x.moveTo(px,y(v)); });
+  x.stroke();
+}
+
+// ---------- Session ----------
+$("sessionBtn").onclick = () => running ? stopSession() : startSession();
+function startSession(){
+  running=true; startTime=Date.now(); startCount=lastCount; samples=[]; presses=[];
+  $("sessionBtn").textContent="Stop Session"; $("sessionBtn").className="stop";
+  $("summary").style.display="none"; $("reportBtns").style.display="none";
+  $("quality").textContent="-"; log("Session started");
+}
+function stopSession(){
+  running=false;
+  $("sessionBtn").textContent="Start Session"; $("sessionBtn").className="off";
+  const dur=fmt(Date.now()-startTime), total=lastCount-startCount;
+  const rates=samples.map(s=>s.rate).filter(r=>r>0);
+  const avg=rates.length ? Math.round(rates.reduce((a,b)=>a+b,0)/rates.length) : 0;
+  const inRate=rates.length ? Math.round(100*rates.filter(r=>r>=100&&r<=120).length/rates.length) : 0;
+  const good=presses.filter(p=>p===2).length, soft=presses.filter(p=>p===1).length, hard=presses.filter(p=>p===3).length;
+  const q=presses.length ? Math.round(100*good/presses.length) : 0;
+  report = "SMART CPR GLOVE - Session Report\n" +
+    "Date: " + new Date().toLocaleString() + "\n" +
+    "Duration: " + dur + "\n" +
+    "Compressions: " + total + "\n" +
+    "Average rate: " + avg + " /min (target 100-120)\n" +
+    "Time in target rate: " + inRate + "%\n" +
+    "Correct pressure: " + q + "% (too soft: " + soft + ", too hard: " + hard + ")";
+  $("summary").innerHTML = report.replace(/\n/g,"<br>");
+  $("summary").style.display="block"; $("reportBtns").style.display="flex";
+  log("Session ended - " + total + " compressions, quality " + q + "%");
+}
+setInterval(()=>{ if (running) $("timer").textContent = fmt(Date.now()-startTime); }, 1000);
+
+function updateQuality(){
+  if (!running || !presses.length) return;
+  const q=Math.round(100*presses.filter(p=>p===2).length/presses.length);
+  $("quality").textContent=q+"%";
+  $("quality").style.color = q>=80 ? "var(--good)" : q>=50 ? "var(--warn)" : "var(--bad)";
+}
+
+// ---------- Report sharing ----------
+$("shareBtn").onclick = async () => {
+  try {
+    if (navigator.share) await navigator.share({ title:"CPR Session Report", text:report });
+    else { await navigator.clipboard.writeText(report); $("shareBtn").textContent="Copied ✓"; }
+  } catch(e){ console.log(e); }
+};
+$("csvBtn").onclick = () => {
+  let csv="time,count,rate,fsr,status\n" + samples.map(s=>[s.time,s.count,s.rate,s.fsr,s.status].join(",")).join("\n");
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
+  a.download="cpr_session.csv"; a.click();
+};
+
+// ---------- Beep rhythm guide (110 per min) ----------
+function beep(){
+  if (!audioCtx) audioCtx=new AudioContext();
+  const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+  o.frequency.value=880; g.gain.value=0.2; o.connect(g); g.connect(audioCtx.destination);
+  o.start(); o.stop(audioCtx.currentTime+0.06);
+}
+$("beepBtn").onclick = () => {
+  beepOn=!beepOn;
+  if (beepOn){ beep(); beepTimer=setInterval(beep, 545); } else clearInterval(beepTimer);
+  $("beepBtn").textContent = beepOn ? "🔊 Beep guide: ON" : "🔈 Beep guide: OFF";
+  $("beepBtn").className = beepOn ? "on" : "off";
+};
+
+// ---------- Voice coaching ----------
+function speak(t, gap){
+  const now=Date.now(); if (!voiceOn || now-lastSpoken<gap) return;
+  lastSpoken=now; speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t));
+}
+function coach(c){
+  if (c===3) speak("Too hard", 3000);
+  else if (c===1) speak("Push harder", 3000);
+  else if (lastRate>0 && lastRate<100) speak("Faster", 3000);
+  else if (lastRate>120) speak("Slower", 3000);
+  else speak("Good, keep going", 8000);
+}
+$("voiceBtn").onclick = () => {
+  voiceOn=!voiceOn;
+  $("voiceBtn").textContent = voiceOn ? "🗣 Voice: ON" : "🗣 Voice: OFF";
+  $("voiceBtn").className = voiceOn ? "on" : "off";
+  if (voiceOn) speak("Voice coaching on", 0);
+};
+drawChart();
 </script>
 </body>
 </html>
