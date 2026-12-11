@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart CPR Glove</title>
+<style>
+  body { font-family: Arial, sans-serif; background:#0f172a; color:#fff; text-align:center; margin:0; padding:20px; }
+  h1 { font-size:24px; }
+  button { font-size:18px; padding:14px 24px; border:none; border-radius:10px; background:#2563eb; color:#fff; margin:10px 0 20px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; max-width:420px; margin:auto; }
+  .card { background:#1e293b; border-radius:12px; padding:16px; }
+  .label { font-size:14px; color:#94a3b8; }
+  .value { font-size:40px; font-weight:bold; margin-top:6px; }
+  #status { grid-column: span 2; font-size:22px; font-weight:bold; }
+  .hint { color:#94a3b8; font-size:14px; margin-top:16px; }
+</style>
+</head>
+<body>
+  <h1>Smart CPR Glove</h1>
+  <button id="bleBtn">Connect to Glove</button>
+  <div class="grid">
+    <div class="card"><div class="label">Compressions</div><div class="value" id="count">0</div></div>
+    <div class="card"><div class="label">Rate (per min)</div><div class="value" id="rate">0</div></div>
+    <div class="card"><div class="label">Pressure (FSR)</div><div class="value" id="fsr">0</div></div>
+    <div class="card"><div class="label">Rate feedback</div><div class="value" id="rateMsg" style="font-size:22px">-</div></div>
+    <div class="card" id="status">Not connected</div>
+  </div>
+  <p class="hint">Target rate: 100-120 compressions per minute</p>
+
+<script>
+const SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const CHAR    = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+const btn = document.getElementById("bleBtn");
+const colors = {
+  "NO PRESSURE": "#475569",
+  "LIGHT PRESSURE": "#2563eb",
+  "TARGET DEMO RANGE": "#16a34a",
+  "HIGH PRESSURE": "#dc2626"
+};
+
+btn.onclick = async () => {
+  try {
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [{ name: "ESP32-C3" }],
+      optionalServices: [SERVICE]
+    });
+    const server  = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    const ch      = await service.getCharacteristic(CHAR);
+
+    ch.addEventListener("characteristicvaluechanged", (e) => {
+      const text = new TextDecoder().decode(e.target.value);
+      const [count, rate, fsr, status] = text.split(",");
+      document.getElementById("count").textContent = count;
+      document.getElementById("rate").textContent = rate;
+      document.getElementById("fsr").textContent = fsr;
+
+      const st = document.getElementById("status");
+      st.textContent = status;
+      st.style.background = colors[status] || "#1e293b";
+
+      const r = parseInt(rate);
+      const rm = document.getElementById("rateMsg");
+      if (r === 0)       { rm.textContent = "-";        rm.style.color = "#fff"; }
+      else if (r < 100)  { rm.textContent = "Too slow"; rm.style.color = "#f59e0b"; }
+      else if (r > 120)  { rm.textContent = "Too fast"; rm.style.color = "#ef4444"; }
+      else               { rm.textContent = "Good";     rm.style.color = "#22c55e"; }
+    });
+
+    await ch.startNotifications();
+    btn.textContent = "Connected ✓";
+    btn.style.background = "#16a34a";
+    device.addEventListener("gattserverdisconnected", () => {
+      btn.textContent = "Reconnect";
+      btn.style.background = "#2563eb";
+      document.getElementById("status").textContent = "Disconnected";
+    });
+  } catch (err) {
+    btn.textContent = "Connect failed - tap to retry";
+    console.log(err);
+  }
+};
+</script>
+</body>
+</html>
